@@ -2,6 +2,7 @@ import "server-only";
 import { DomainError } from "@/lib/server/domain-error";
 import { isIdempotencyKey, requestHash } from "@/lib/server/request-hash";
 import { withSerializableTx, withUniqueRetry } from "@/lib/server/tx";
+import { insertAuditEvent } from "@/app/(app)/admin/_data/audit.provider";
 import { ACCOUNT } from "@/lib/shared/chart-of-accounts";
 import { ISO_DATE_PATTERN } from "@/lib/shared/dates";
 import { MAX_CENTS, isCents } from "@/lib/shared/money";
@@ -113,6 +114,13 @@ export async function approvePayment(input: ApprovePaymentInput): Promise<Approv
     const entry = await postEntry(tx, paymentEntryInput(payment, externalRef, input.effectiveDate, allocation));
     const decided = await decidePayment(tx, payment.id, { status: "VERIFIED", verifiedById: input.verifiedById, decisionReason: null, externalRef });
     await touchCustomer(tx, payment.customerAccountId);
+    await insertAuditEvent(tx, {
+      actorId: input.verifiedById,
+      entity: "payment",
+      entityId: payment.id,
+      action: "PAYMENT_APPROVED",
+      metadata: { amountCents: payment.amountCents, method: payment.method, entryId: entry.id },
+    });
     return { payment: decided, entry, replayed: false };
   });
 }
@@ -125,7 +133,15 @@ export async function rejectPayment(input: RejectPaymentInput): Promise<PaymentD
     if (!payment) throw new DomainError("NOT_FOUND", "That payment does not exist.");
     if (payment.status === "REJECTED") return payment;
     if (payment.status === "VERIFIED") throw new DomainError("VALIDATION", "This payment was already verified; reverse its journal entry instead.");
-    return decidePayment(tx, payment.id, { status: "REJECTED", verifiedById: input.verifiedById, decisionReason: reason, externalRef: null });
+    const rejected = await decidePayment(tx, payment.id, { status: "REJECTED", verifiedById: input.verifiedById, decisionReason: reason, externalRef: null });
+    await insertAuditEvent(tx, {
+      actorId: input.verifiedById,
+      entity: "payment",
+      entityId: payment.id,
+      action: "PAYMENT_REJECTED",
+      metadata: { amountCents: payment.amountCents, method: payment.method },
+    });
+    return rejected;
   });
 }
 
@@ -168,6 +184,13 @@ export async function recordDirectPayment(input: DirectPaymentInput): Promise<Ap
     const allocation = allocatePayment(position, payment.amountCents);
     const entry = await postEntry(tx, paymentEntryInput(payment, externalRef, input.effectiveDate, allocation));
     await touchCustomer(tx, input.customerAccountId);
+    await insertAuditEvent(tx, {
+      actorId: input.actorId,
+      entity: "payment",
+      entityId: payment.id,
+      action: "PAYMENT_RECORDED",
+      metadata: { amountCents: payment.amountCents, method: payment.method, entryId: entry.id },
+    });
     return { payment, entry, replayed: false };
   }), "idempotencyKey");
 }
@@ -224,6 +247,13 @@ export async function refundPrepaid(input: RefundPrepaidInput): Promise<RefundRe
     });
     const entry = await postEntry(tx, refundEntryInput(refund, input.effectiveDate));
     await touchCustomer(tx, input.customerAccountId);
+    await insertAuditEvent(tx, {
+      actorId: input.actorId,
+      entity: "customer_refund",
+      entityId: refund.id,
+      action: "PREPAID_REFUNDED",
+      metadata: { amountCents: refund.amountCents, paidFrom: refund.paidFrom, entryId: entry.id },
+    });
     return { refund, entry, replayed: false };
   }), "idempotencyKey");
 }

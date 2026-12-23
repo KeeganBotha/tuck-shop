@@ -1,4 +1,5 @@
 import "server-only";
+import { insertAuditEvent } from "@/app/(app)/admin/_data/audit.provider";
 import { DomainError } from "@/lib/server/domain-error";
 import { isIdempotencyKey } from "@/lib/server/request-hash";
 import { withSerializableTx, withUniqueRetry } from "@/lib/server/tx";
@@ -138,6 +139,13 @@ export async function recordOpeningBalances(input: OpeningBalancesInput): Promis
       lines: preview.lines,
     });
     const opening = await insertOpeningBalance(tx, { asOfDate: input.asOfDate, entryId: entry.id, approvedById: input.approvedById });
+    await insertAuditEvent(tx, {
+      actorId: input.approvedById,
+      entity: "opening_balance",
+      entityId: opening.id,
+      action: "OPENING_BALANCES",
+      metadata: { asOfDate: input.asOfDate, capitalCents: preview.capitalCents, entryId: entry.id },
+    });
     return { opening, entry, preview };
   }), "opening_balance");
 }

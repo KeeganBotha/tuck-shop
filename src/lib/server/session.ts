@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { auth } from "./auth";
+import { DomainError } from "./domain-error";
 
 export type Role = "ADMIN" | "CUSTOMER";
 
@@ -31,6 +32,19 @@ export const verifySession = cache(async (): Promise<SessionScope> => {
   // The column is a Prisma enum; anything else is corruption, not an expected error.
   const role = roleSchema.parse(session.user.role);
   return { userId: session.user.id, role };
+});
+
+/**
+ * The admin gate (SPEC Exception E1): every admin service calls this as its
+ * first statement. A signed-in customer gets a DomainError that says nothing
+ * about what exists behind the gate (A19). Layout gates are UX only.
+ */
+export const verifyAdmin = cache(async (): Promise<SessionScope> => {
+  const scope = await verifySession();
+  if (scope.role !== "ADMIN") {
+    throw new DomainError("FORBIDDEN", "Only the shop owner can do that.");
+  }
+  return scope;
 });
 
 /** Session without the redirect — for public pages deciding where to send the visitor. */

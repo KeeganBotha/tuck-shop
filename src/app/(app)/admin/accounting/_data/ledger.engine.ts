@@ -1,4 +1,5 @@
 import "server-only";
+import { insertAuditEvent } from "@/app/(app)/admin/_data/audit.provider";
 import { DomainError } from "@/lib/server/domain-error";
 import type { Tx } from "@/lib/server/tx";
 import { CONTROL_ACCOUNT_CODES, CUSTOMER_CONTROL_CODES } from "@/lib/shared/chart-of-accounts";
@@ -225,6 +226,13 @@ export async function reverseEntry(tx: Tx, input: ReverseEntryInput): Promise<Re
     });
     if (offset) offsets.push(offset);
   }
+  await insertAuditEvent(tx, {
+    actorId: input.actorId,
+    entity: "journal_entry",
+    entityId: original.id,
+    action: "ENTRY_REVERSED",
+    metadata: { reversalEntryId: reversal.id, originalSequence: original.sequence },
+  });
   return { reversal, offsets };
 }
 
@@ -249,7 +257,8 @@ export async function manualAdjustment(tx: Tx, input: ManualAdjustmentInput): Pr
       `Account ${control.code} is a control account: only sales, payments, returns and stock events may post to it.`,
     );
   }
-  return postEntry(tx, {
+  const replay = (await findEntryByKey(tx, input.idempotencyKey)) !== null;
+  const entry = await postEntry(tx, {
     eventType: "MANUAL_ADJUSTMENT",
     sourceType: "manual_adjustment",
     sourceId: input.idempotencyKey,
@@ -260,6 +269,17 @@ export async function manualAdjustment(tx: Tx, input: ManualAdjustmentInput): Pr
     reason: input.reason,
     lines: input.lines,
   });
+  // A retried request returns the original entry and adds no second audit row.
+  if (!replay) {
+    await insertAuditEvent(tx, {
+      actorId: input.actorId,
+      entity: "journal_entry",
+      entityId: entry.id,
+      action: "MANUAL_ADJUSTMENT",
+      metadata: { sequence: entry.sequence, lineCount: entry.lines.length },
+    });
+  }
+  return entry;
 }
 
 /**
@@ -277,7 +297,15 @@ export async function closePeriod(tx: Tx, input: { periodId: string; actorId: st
   if (earlierOpen > 0) {
     throw new DomainError("PERIOD_ORDER", "Close earlier periods first.");
   }
-  return markPeriodClosed(tx, period.id, input.actorId);
+  const closed = await markPeriodClosed(tx, period.id, input.actorId);
+  await insertAuditEvent(tx, {
+    actorId: input.actorId,
+    entity: "period",
+    entityId: period.id,
+    action: "PERIOD_CLOSED",
+    metadata: { startDate: period.startDate, endDate: period.endDate },
+  });
+  return closed;
 }
 
 /** Trial-balance rows as of a date: every account, including zero balances. */

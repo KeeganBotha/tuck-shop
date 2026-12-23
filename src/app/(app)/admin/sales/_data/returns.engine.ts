@@ -1,4 +1,5 @@
 import "server-only";
+import { insertAuditEvent } from "@/app/(app)/admin/_data/audit.provider";
 import { DomainError } from "@/lib/server/domain-error";
 import { isIdempotencyKey, requestHash } from "@/lib/server/request-hash";
 import { withSerializableTx, withUniqueRetry } from "@/lib/server/tx";
@@ -108,6 +109,13 @@ export async function recordReturn(input: RecordReturnInput): Promise<ReturnResu
         triggerEntryId: entry.id,
       });
     }
+    await insertAuditEvent(tx, {
+      actorId: input.actorId,
+      entity: "sale_return",
+      entityId: ret.id,
+      action: "SALE_RETURNED",
+      metadata: { saleId: sale.id, amountCents: ret.amountCents, refundTo: ret.refundTo, entryId: entry.id },
+    });
     return { ret, entry, offset, replayed: false };
   }), "idempotencyKey");
 }
