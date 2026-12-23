@@ -3,7 +3,7 @@ import { todayInAppTz } from "@/lib/server/dates";
 import { verifyAdmin } from "@/lib/server/session";
 import { autocommit } from "@/lib/server/tx";
 import * as engine from "./payments.engine";
-import { listPendingPayments } from "./payments.provider";
+import { listPendingClaims as listPendingClaimRows, type PendingClaim } from "./payments.provider";
 import type {
   ApprovePaymentPayload,
   RecordPaymentPayload,
@@ -16,9 +16,9 @@ import type { PaymentDto, RefundDto } from "./payments.types";
 // the actor and every date come from the session and the clock, never from
 // the caller. The engine writes the audit row with the posting (rule 14).
 
-export async function listPendingClaims(limit: number): Promise<PaymentDto[]> {
+export async function listPendingClaims(limit: number): Promise<{ claims: PendingClaim[]; total: number }> {
   await verifyAdmin();
-  return listPendingPayments(autocommit(), limit);
+  return listPendingClaimRows(autocommit(), limit);
 }
 
 export async function approvePayment(input: ApprovePaymentPayload): Promise<{ payment: PaymentDto; entryId: string }> {

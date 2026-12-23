@@ -71,7 +71,8 @@ async function fingerprint() {
     db.auditEvent.count(),
     db.stockMovement.count(),
   ]);
-  return { entries, sales, payments, customers, audits, movements };
+  const requests = await db.correctionRequest.findMany({ select: { id: true, status: true }, orderBy: { id: "asc" } });
+  return { entries, sales, payments, customers, audits, movements, requests };
 }
 
 /** Every admin action with a payload that would SUCCEED for the owner. */
@@ -81,6 +82,7 @@ async function adminCalls() {
   const pendingB = await customerActions.submitPaymentClaim(claim({ amount: 50_00 }));
   if (!pendingA.ok || !pendingB.ok) throw new Error("fixture claims failed");
   signOut();
+  const correctionRequestId = (await db.correctionRequest.create({ data: { customerAccountId: bob.account.id, message: "Wrong item" } })).id;
   return {
     inviteCustomer: () => customersAdminActions.inviteCustomer({ email: "new@example.test", displayName: "New Person" }),
     setCreditLimit: () => customersAdminActions.setCreditLimit({ customerAccountId: alice.account.id, creditLimit: 5000_00 }),
@@ -89,6 +91,8 @@ async function adminCalls() {
     rejectPayment: () => paymentsAdminActions.rejectPayment({ paymentId: pendingB.data.claimId, reason: "Not on the statement" }),
     recordPayment: () =>
       paymentsAdminActions.recordPayment({ requestId: key(), customerAccountId: alice.account.id, method: "CASH", amount: 20_00, externalRef: null, note: null }),
+    resolveCorrectionRequest: () =>
+      customersAdminActions.resolveCorrectionRequest({ requestId: correctionRequestId, outcome: "RESOLVED", resolution: "Fixed" }),
     refundPrepaid: () =>
       paymentsAdminActions.refundPrepaid({ requestId: key(), customerAccountId: alice.account.id, amount: 1_00, paidFrom: "CASH_BOX", reason: "Leaving" }),
   };
@@ -123,7 +127,7 @@ describe("A19: a customer calling admin actions", () => {
     const calls = await adminCalls();
     signInAs(admin.user);
     // Order matters only for the refund, which needs the credit the approval creates.
-    for (const name of ["inviteCustomer", "setCreditLimit", "setCustomerStatus", "approvePayment", "rejectPayment", "recordPayment", "refundPrepaid"] as const) {
+    for (const name of ["inviteCustomer", "setCreditLimit", "setCustomerStatus", "approvePayment", "rejectPayment", "recordPayment", "refundPrepaid", "resolveCorrectionRequest"] as const) {
       const result = await calls[name]();
       expect(result.ok, `${name}: ${result.ok ? "" : result.message}`).toBe(true);
     }

@@ -129,6 +129,41 @@ export async function listCustomerPayments(tx: Tx, customerAccountId: string, li
   return rows.map(toDto);
 }
 
+export type PendingClaim = PaymentDto & {
+  customerName: string;
+  /** Other claims from the same customer with the same method, amount and date (A21: review before approving). */
+  lookAlikes: number;
+};
+
+/** The verification queue, oldest first, with the customer's name and a duplicate warning. */
+export async function listPendingClaims(tx: Tx, limit: number): Promise<{ claims: PendingClaim[]; total: number }> {
+  const client = clientOf(tx);
+  const [rows, total] = await Promise.all([
+    client.payment.findMany({
+      where: { status: "PENDING" },
+      select: { ...paymentSelect, customerAccount: { select: { displayName: true } } },
+      orderBy: [{ claimedOn: "asc" }, { id: "asc" }],
+      take: limit,
+    }),
+    client.payment.count({ where: { status: "PENDING" } }),
+  ]);
+  const claims: PendingClaim[] = [];
+  for (const { customerAccount, ...row } of rows) {
+    const similar = await client.payment.count({
+      where: {
+        id: { not: row.id },
+        customerAccountId: row.customerAccountId,
+        method: row.method,
+        amountCents: row.amountCents,
+        claimedOn: row.claimedOn,
+        status: { not: "REJECTED" },
+      },
+    });
+    claims.push({ ...toDto(row), customerName: customerAccount.displayName, lookAlikes: similar });
+  }
+  return { claims, total };
+}
+
 // ——— refunds ———
 
 const refundSelect = { id: true, customerAccountId: true, amountCents: true, paidFrom: true, reason: true, actorId: true, idempotencyKey: true } as const;

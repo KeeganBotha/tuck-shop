@@ -199,3 +199,53 @@ export async function listCustomerSales(
   });
   return rows.map(toSaleDto);
 }
+
+// ——— admin lists ———
+
+export type SaleListRow = {
+  id: string;
+  effectiveDate: IsoDate;
+  postedAt: Date;
+  customerName: string | null;
+  channel: SaleDto["channel"];
+  totalCents: number;
+  paidDirectMethod: SaleDto["paidDirectMethod"];
+};
+
+/** Every sale, newest first, capped (admin only). */
+export async function listSales(tx: Tx, limit: number): Promise<{ sales: SaleListRow[]; total: number }> {
+  const client = clientOf(tx);
+  const [rows, total] = await Promise.all([
+    client.sale.findMany({
+      select: {
+        id: true,
+        effectiveDate: true,
+        postedAt: true,
+        channel: true,
+        totalCents: true,
+        paidDirectMethod: true,
+        customerAccount: { select: { displayName: true } },
+      },
+      orderBy: { postedAt: "desc" },
+      take: limit,
+    }),
+    client.sale.count(),
+  ]);
+  return {
+    total,
+    sales: rows.map((row) => ({
+      id: row.id,
+      effectiveDate: toIsoDate(row.effectiveDate),
+      postedAt: row.postedAt,
+      customerName: row.customerAccount?.displayName ?? null,
+      channel: row.channel,
+      totalCents: row.totalCents,
+      paidDirectMethod: row.paidDirectMethod,
+    })),
+  };
+}
+
+export async function listReturnsForSale(tx: Tx, saleId: string): Promise<ReturnDto[]> {
+  const rows = await clientOf(tx).saleReturn.findMany({ where: { saleId }, select: returnSelect, orderBy: { createdAt: "asc" } });
+  return rows.map(toReturnDto);
+}

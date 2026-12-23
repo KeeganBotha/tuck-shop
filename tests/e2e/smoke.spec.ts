@@ -1,15 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { expectNoOverflow } from "./session";
 
 // Signed-out behaviour at every viewport: the sign-in page renders without
 // horizontal overflow, every app route sends a visitor there, and a refused
 // sign-in explains itself.
-
-async function expectNoOverflow(page: import("@playwright/test").Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(false);
-}
 
 test("sign-in page renders without horizontal overflow", async ({ page }) => {
   await page.goto("/sign-in");

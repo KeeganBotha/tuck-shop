@@ -41,3 +41,12 @@ export async function insertCashEvent(tx: Tx, data: Omit<CashEventDto, "id">): P
 export async function supplierExists(tx: Tx, id: string): Promise<boolean> {
   return (await clientOf(tx).supplier.count({ where: { id } })) === 1;
 }
+
+export async function listCashEvents(tx: Tx, limit: number): Promise<{ events: CashEventDto[]; total: number }> {
+  const client = clientOf(tx);
+  const [rows, total] = await Promise.all([
+    client.cashEvent.findMany({ select, orderBy: [{ effectiveDate: "desc" }, { id: "desc" }], take: limit }),
+    client.cashEvent.count(),
+  ]);
+  return { events: rows.map(toDto), total };
+}

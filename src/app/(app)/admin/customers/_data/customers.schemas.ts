@@ -40,6 +40,13 @@ export const setCustomerStatusSchema = z.strictObject({
   status: z.enum(["ACTIVE", "DISABLED"]),
 });
 
+export const resolveRequestSchema = z.strictObject({
+  requestId: z.uuid(),
+  outcome: z.enum(["RESOLVED", "DECLINED"]),
+  resolution: z.string().trim().min(1, "Tell the customer what you did, or why not.").max(500, "Keep this under 500 characters."),
+});
+
+export type ResolveRequestInput = z.output<typeof resolveRequestSchema>;
 export type InviteCustomerInput = z.output<typeof inviteCustomerSchema>;
 export type SetCreditLimitInput = z.output<typeof setCreditLimitSchema>;
 export type SetCustomerStatusInput = z.output<typeof setCustomerStatusSchema>;

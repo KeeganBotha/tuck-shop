@@ -15,8 +15,11 @@ import {
   updateCreditLimit,
   updateCustomerStatus,
 } from "./customers.provider";
-import type { InviteCustomerInput, SetCreditLimitInput, SetCustomerStatusInput } from "./customers.schemas";
+import type { InviteCustomerInput, ResolveRequestInput, SetCreditLimitInput, SetCustomerStatusInput } from "./customers.schemas";
 import type { CustomerDto } from "./customers.types";
+import { decideRequest, listRequests, lockRequest, type CorrectionRequestDto } from "./requests.provider";
+import { customerPosition, type CustomerPosition } from "@/app/(app)/admin/accounting/_data/subledger.engine";
+import { sumAllCustomerLines } from "@/app/(app)/admin/accounting/_data/subledger.provider";
 
 // Admin-only (SPEC roles): every function asserts ADMIN as its first
 // statement, and every mutation writes its audit row in the same transaction
@@ -96,5 +99,63 @@ export async function setCustomerStatus(input: SetCustomerStatusInput): Promise<
       metadata: { sessionsEnded },
     });
     return customer;
+  });
+}
+
+export type CustomerWithBalance = CustomerDto & {
+  /** Positive = prepaid credit, negative = owes. */
+  balanceCents: number;
+  owedCents: number;
+  prepaidCents: number;
+};
+
+/** Every customer with what they owe or hold, from the journal (no stored balance exists). */
+export async function getCustomersWithBalances(limit: number): Promise<{ customers: CustomerWithBalance[]; total: number }> {
+  await verifyAdmin();
+  const tx = autocommit();
+  const [{ customers, total }, sums] = await Promise.all([listCustomerRows(tx, limit), sumAllCustomerLines(tx)]);
+  const byId = new Map(sums.map((sum) => [sum.customerAccountId, sum]));
+  return {
+    total,
+    customers: customers.map((customer) => {
+      const sum = byId.get(customer.id) ?? { receivableCents: 0, prepaidCents: 0 };
+      return {
+        ...customer,
+        owedCents: sum.receivableCents,
+        prepaidCents: sum.prepaidCents,
+        balanceCents: sum.prepaidCents - sum.receivableCents,
+      };
+    }),
+  };
+}
+
+export async function getCustomer(id: string): Promise<{ customer: CustomerDto; position: CustomerPosition } | null> {
+  await verifyAdmin();
+  const tx = autocommit();
+  const customer = await findCustomerDto(tx, id);
+  if (!customer) return null;
+  return { customer, position: await customerPosition(tx, id) };
+}
+
+export async function getCorrectionRequests(status: "OPEN" | "CLOSED", limit: number): Promise<{ requests: CorrectionRequestDto[]; total: number }> {
+  await verifyAdmin();
+  return listRequests(autocommit(), status, limit);
+}
+
+/** Close a request with a note the customer can read. It moves no money by itself. */
+export async function resolveCorrectionRequest(input: ResolveRequestInput): Promise<void> {
+  const admin = await verifyAdmin();
+  await withSerializableTx(async (tx) => {
+    const request = await lockRequest(tx, input.requestId);
+    if (!request) throw new DomainError("NOT_FOUND", "That request does not exist.");
+    if (request.status !== "OPEN") throw new DomainError("VALIDATION", "That request has already been closed.");
+    await decideRequest(tx, request.id, { status: input.outcome, resolution: input.resolution, resolvedById: admin.userId });
+    await insertAuditEvent(tx, {
+      actorId: admin.userId,
+      entity: "correction_request",
+      entityId: request.id,
+      action: "REQUEST_RESOLVED",
+      metadata: { outcome: input.outcome },
+    });
   });
 }

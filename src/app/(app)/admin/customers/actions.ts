@@ -6,6 +6,7 @@ import type { ActionResult } from "@/lib/action-result";
 import { guard, invalid } from "@/lib/server/action-boundary";
 import {
   inviteCustomerSchema,
+  resolveRequestSchema,
   setCreditLimitSchema,
   setCustomerStatusSchema,
 } from "./_data/customers.schemas";
@@ -36,5 +37,16 @@ export async function setCustomerStatus(input: unknown): Promise<ActionResult<Cu
   if (!parsed.success) return invalid(z.flattenError(parsed.error).fieldErrors);
   const result = await guard("setCustomerStatus", () => customersService.setCustomerStatus(parsed.data));
   if (result.ok) revalidatePath("/admin", "layout");
+  return result;
+}
+
+export async function resolveCorrectionRequest(input: unknown): Promise<ActionResult<null>> {
+  const parsed = resolveRequestSchema.safeParse(input);
+  if (!parsed.success) return invalid(z.flattenError(parsed.error).fieldErrors);
+  const result = await guard("resolveCorrectionRequest", async () => {
+    await customersService.resolveCorrectionRequest(parsed.data);
+    return null;
+  });
+  if (result.ok) revalidatePath("/", "layout");
   return result;
 }

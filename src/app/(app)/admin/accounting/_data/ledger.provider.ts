@@ -274,3 +274,66 @@ export async function sumLinesByAccount(tx: Tx, asOf: IsoDate): Promise<AccountS
     creditCents: group._sum.creditCents ?? 0,
   }));
 }
+
+/** The journal entry posted for each source document, keyed by source id. For "view entry" links. */
+export async function findEntryIdsBySource(tx: Tx, sourceType: string, sourceIds: string[]): Promise<Map<string, string>> {
+  if (sourceIds.length === 0) return new Map();
+  const rows = await clientOf(tx).journalEntry.findMany({
+    where: { sourceType, sourceId: { in: sourceIds }, eventType: { not: "REVERSAL" } },
+    select: { id: true, sourceId: true },
+    orderBy: { sequence: "asc" },
+  });
+  const byId = new Map<string, string>();
+  for (const row of rows) if (!byId.has(row.sourceId)) byId.set(row.sourceId, row.id);
+  return byId;
+}
+
+export type EntryListRow = {
+  id: string;
+  sequence: number;
+  effectiveDate: IsoDate;
+  eventType: string;
+  description: string;
+  /** Σ debits (= Σ credits). */
+  totalCents: number;
+  reversed: boolean;
+};
+
+/** The general journal, newest first, capped. */
+export async function listEntries(tx: Tx, limit: number): Promise<{ entries: EntryListRow[]; total: number }> {
+  const client = clientOf(tx);
+  const [rows, total] = await Promise.all([
+    client.journalEntry.findMany({
+      select: {
+        id: true,
+        sequence: true,
+        effectiveDate: true,
+        eventType: true,
+        description: true,
+        reversedBy: { select: { id: true } },
+        lines: { select: { debitCents: true } },
+      },
+      orderBy: { sequence: "desc" },
+      take: limit,
+    }),
+    client.journalEntry.count(),
+  ]);
+  return {
+    total,
+    entries: rows.map((row) => ({
+      id: row.id,
+      sequence: row.sequence,
+      effectiveDate: toIsoDate(row.effectiveDate),
+      eventType: row.eventType,
+      description: row.description,
+      totalCents: row.lines.reduce((sum, line) => sum + line.debitCents, 0),
+      reversed: row.reversedBy !== null,
+    })),
+  };
+}
+
+export async function findEntrySequences(tx: Tx, ids: string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await clientOf(tx).journalEntry.findMany({ where: { id: { in: ids } }, select: { id: true, sequence: true } });
+  return new Map(rows.map((row) => [row.id, row.sequence]));
+}

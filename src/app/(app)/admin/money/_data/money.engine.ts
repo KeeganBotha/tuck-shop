@@ -1,4 +1,5 @@
 import "server-only";
+import { insertAuditEvent } from "@/app/(app)/admin/_data/audit.provider";
 import { DomainError } from "@/lib/server/domain-error";
 import { isIdempotencyKey, requestHash } from "@/lib/server/request-hash";
 import { withSerializableTx, withUniqueRetry } from "@/lib/server/tx";
@@ -154,6 +155,13 @@ export async function recordCashEvent(input: RecordCashEventInput): Promise<Cash
       actorId: saved.actorId,
       description: `${saved.kind.toLowerCase().replace(/_/g, " ")}: ${saved.description}`,
       lines: cashEventLines(saved),
+    });
+    await insertAuditEvent(tx, {
+      actorId: saved.actorId,
+      entity: "cash_event",
+      entityId: saved.id,
+      action: "CASH_EVENT_RECORDED",
+      metadata: { kind: saved.kind, amountCents: saved.amountCents, entryId: entry.id },
     });
     return { event: saved, entry, replayed: false };
   }), "idempotencyKey");

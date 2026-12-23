@@ -4,9 +4,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-// Sections are added here as their screens are built; a link never points at
-// a page that does not exist.
-const ITEMS = [{ href: "/admin", label: "Overview" }] as const;
+// Every link points at a screen that exists. The list wraps onto more lines
+// on a phone, so the page never scrolls sideways.
+const ITEMS = [
+  { href: "/admin", label: "Overview" },
+  { href: "/admin/sales", label: "Sales" },
+  { href: "/admin/payments", label: "Payments" },
+  { href: "/admin/customers", label: "Customers" },
+  { href: "/admin/stock", label: "Stock" },
+  { href: "/admin/suppliers", label: "Suppliers" },
+  { href: "/admin/money", label: "Money" },
+  { href: "/admin/accounting", label: "Journal" },
+  { href: "/admin/settings", label: "Settings" },
+] as const;
 
 export function AdminNav() {
   const pathname = usePathname();
