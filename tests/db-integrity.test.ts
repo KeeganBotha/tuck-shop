@@ -322,7 +322,7 @@ describe("item 7 — money columns", () => {
       db.stockReceipt.create({
         data: {
           supplierId: supplier.id, invoiceRef: "INV-1", receivedOn: fromIsoDate(TEST_TODAY), fundsSource: "CASH_BOX", totalCents: 480_00, actorId: ACTOR, idempotencyKey: "rc1",
-          lines: { create: [{ productId: product.id, packs: 2, unitsPerPack: 12, quantity: 23, lineCostCents: 480_00, allocatedCostCents: 0 }] },
+          lines: { create: [{ lineNo: 1, productId: product.id, packs: 2, unitsPerPack: 12, quantity: 23, lineCostCents: 480_00, allocatedCostCents: 0 }] },
         },
       }),
     ).rejects.toThrow(/stock_receipt_line_amounts_check/);

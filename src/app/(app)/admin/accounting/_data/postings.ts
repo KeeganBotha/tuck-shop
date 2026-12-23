@@ -88,3 +88,36 @@ export function stockReceiptLines(input: {
     { code: input.creditCode, creditCents: input.landedCents },
   ];
 }
+
+/** Which account a receipt or expense is credited to, by funds source. */
+export const CREDIT_CODE_BY_FUNDS_SOURCE = {
+  CASH_BOX: ACCOUNT.CASH_BOX,
+  BANK: ACCOUNT.BANK,
+  ZAPPER_CLEARING: ACCOUNT.ZAPPER_CLEARING,
+  PAYABLE: ACCOUNT.ACCOUNTS_PAYABLE,
+  OWNER_PERSONAL: ACCOUNT.OWNER_CAPITAL,
+} as const;
+
+/** Stock lost, or a count shortage: Dr 5100 / Cr 1200 at cost. */
+export function stockLossLines(costCents: number): PostLine[] {
+  return [
+    { code: ACCOUNT.STOCK_LOSSES, debitCents: costCents },
+    { code: ACCOUNT.INVENTORY, creditCents: costCents },
+  ];
+}
+
+/** Owner takes stock: Dr 3200 drawings / Cr 1200 at cost — never an expense. */
+export function ownerWithdrawalLines(costCents: number): PostLine[] {
+  return [
+    { code: ACCOUNT.OWNER_DRAWINGS, debitCents: costCents },
+    { code: ACCOUNT.INVENTORY, creditCents: costCents },
+  ];
+}
+
+/** Count surplus: Dr 1200 at current average unit cost / Cr 4100. */
+export function countSurplusLines(valueCents: number): PostLine[] {
+  return [
+    { code: ACCOUNT.INVENTORY, debitCents: valueCents },
+    { code: ACCOUNT.STOCK_ADJUSTMENT_GAINS, creditCents: valueCents },
+  ];
+}

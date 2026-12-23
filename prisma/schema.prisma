@@ -324,6 +324,7 @@ model StockReceiptLine {
   id                 String       @id @default(uuid())
   receiptId          String
   receipt            StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  lineNo             Int // 1-based input order; direct-cost ties resolve by it
   productId          String
   product            Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
   packs              Int
@@ -332,6 +333,7 @@ model StockReceiptLine {
   lineCostCents      Int // invoice cost (non-landed)
   allocatedCostCents Int // share of directCost; sums exactly to receipt.directCostCents
 
+  @@unique([receiptId, lineNo])
   @@map("stock_receipt_line")
 }
 
