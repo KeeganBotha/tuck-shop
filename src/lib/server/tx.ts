@@ -49,3 +49,12 @@ export function isSerializationFailure(error: unknown): boolean {
   const meta = error.meta as { code?: unknown } | undefined;
   return meta?.code === "40001";
 }
+
+/**
+ * A handle for READS outside any transaction (pages, reports). Writes always
+ * go through `withSerializableTx`; this exists so providers have one
+ * signature whether or not a transaction is open.
+ */
+export function autocommit(): Tx {
+  return db as unknown as Tx;
+}
