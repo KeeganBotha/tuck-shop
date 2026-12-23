@@ -402,6 +402,46 @@ export async function restockReturn(tx: Tx, input: RestockInput): Promise<{ move
   return { movementId: movement.id };
 }
 
+// ——— opening stock (phase 9 wizard; the engine half lives here) ———
+
+export type OpeningStockInput = {
+  items: { productId: string; quantity: number; valueCents: number }[];
+  sourceId: string;
+  actorId: string;
+  effectiveDate: IsoDate;
+};
+
+/** Opening quantities and values: only for products with no stock history yet. */
+export async function recordOpeningStock(tx: Tx, input: OpeningStockInput): Promise<void> {
+  assertDate(input.effectiveDate);
+  for (const item of input.items) {
+    assertQuantity(item.quantity);
+    if (!isCents(item.valueCents) || item.valueCents < 0) throw new DomainError("VALIDATION", "Opening stock value must be zero or more.");
+  }
+  const ids = input.items.map((item) => item.productId);
+  if (new Set(ids).size !== ids.length) throw new DomainError("VALIDATION", "A product appears twice in the opening stock.");
+  const products = await requireProducts(tx, ids, true);
+  const positions = await lockPositionsInOrder(tx, ids);
+  for (const item of input.items) {
+    const position = positions.get(item.productId)!;
+    if (position.version > 0) {
+      throw new DomainError("VALIDATION", `${products.get(item.productId)!.name} already has stock history; opening stock must come first.`);
+    }
+    await insertMovement(tx, {
+      productId: item.productId,
+      type: "OPENING",
+      quantityDelta: item.quantity,
+      valueDeltaCents: item.valueCents,
+      sourceType: "opening_balance",
+      sourceId: input.sourceId,
+      actorId: input.actorId,
+      reason: null,
+      effectiveDate: input.effectiveDate,
+    });
+    await updatePosition(tx, position, { quantity: item.quantity, valueCents: item.valueCents });
+  }
+}
+
 // ——— reconciliation ———
 
 export type PositionDiscrepancy = {

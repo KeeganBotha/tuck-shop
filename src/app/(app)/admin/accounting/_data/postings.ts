@@ -121,3 +121,50 @@ export function countSurplusLines(valueCents: number): PostLine[] {
     { code: ACCOUNT.STOCK_ADJUSTMENT_GAINS, creditCents: valueCents },
   ];
 }
+
+export type RefundTarget = "ACCOUNT" | "CASH_BOX" | "BANK";
+
+/**
+ * A return: Dr 4090 the amount; restocked cost Dr 1200 / Cr 5000; unsaleable
+ * cost Dr 5100 / Cr 5000 (the explicit loss posting); the refund credits the
+ * customer's receivable (then normalised) or the cash box / bank.
+ */
+export function returnLines(input: {
+  customerAccountId: string | null;
+  amountCents: number;
+  restockedCostCents: number;
+  lossCostCents: number;
+  refundTo: RefundTarget;
+}): PostLine[] {
+  const lines: PostLine[] = [{ code: ACCOUNT.SALES_RETURNS, debitCents: input.amountCents }];
+  if (input.restockedCostCents > 0) lines.push({ code: ACCOUNT.INVENTORY, debitCents: input.restockedCostCents });
+  if (input.lossCostCents > 0) lines.push({ code: ACCOUNT.STOCK_LOSSES, debitCents: input.lossCostCents });
+  const cost = input.restockedCostCents + input.lossCostCents;
+  if (cost > 0) lines.push({ code: ACCOUNT.COST_OF_GOODS_SOLD, creditCents: cost });
+  if (input.refundTo === "ACCOUNT") {
+    lines.push({ code: ACCOUNT.ACCOUNTS_RECEIVABLE, creditCents: input.amountCents, customerAccountId: input.customerAccountId ?? undefined });
+  } else {
+    lines.push({ code: input.refundTo === "CASH_BOX" ? ACCOUNT.CASH_BOX : ACCOUNT.BANK, creditCents: input.amountCents });
+  }
+  return lines;
+}
+
+/** Paying out unused prepaid credit: Dr 2100 (customer) / Cr cash box or bank. */
+export function prepaidRefundLines(input: {
+  customerAccountId: string;
+  amountCents: number;
+  fundsCode: typeof ACCOUNT.CASH_BOX | typeof ACCOUNT.BANK;
+}): PostLine[] {
+  return [
+    { code: ACCOUNT.CUSTOMER_PREPAYMENTS, debitCents: input.amountCents, customerAccountId: input.customerAccountId },
+    { code: input.fundsCode, creditCents: input.amountCents },
+  ];
+}
+
+/** Zapper settles gross − fee into the bank: Dr 1010 net, Dr 5200 fee / Cr 1020 gross. */
+export function zapperSettlementLines(grossCents: number, feeCents: number): PostLine[] {
+  const lines: PostLine[] = [{ code: ACCOUNT.BANK, debitCents: grossCents - feeCents }];
+  if (feeCents > 0) lines.push({ code: ACCOUNT.PAYMENT_FEES, debitCents: feeCents });
+  lines.push({ code: ACCOUNT.ZAPPER_CLEARING, creditCents: grossCents });
+  return lines;
+}

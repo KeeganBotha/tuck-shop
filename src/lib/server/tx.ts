@@ -39,15 +39,50 @@ export async function withSerializableTx<T>(fn: (tx: Tx) => Promise<T>): Promise
   }
 }
 
+type DriverMeta = {
+  code?: unknown;
+  target?: unknown;
+  driverAdapterError?: { cause?: { originalCode?: unknown; kind?: unknown; constraint?: unknown } };
+};
+
 /**
- * P2034 is Prisma's "write conflict or deadlock" (SPEC version facts); a raw
- * query inside the transaction surfaces the same condition as SQLSTATE 40001.
+ * P2034 is Prisma's "write conflict or deadlock" (SPEC version facts). With
+ * the pg driver adapter a raw query inside the transaction surfaces the same
+ * condition as P2010 carrying SQLSTATE 40001 (serialization failure) or
+ * 40P01 (deadlock) in the driver error; both are safe to retry.
  */
 export function isSerializationFailure(error: unknown): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
   if (error.code === "P2034") return true;
-  const meta = error.meta as { code?: unknown } | undefined;
-  return meta?.code === "40001";
+  const meta = error.meta as DriverMeta | undefined;
+  const cause = meta?.driverAdapterError?.cause;
+  const code = cause?.originalCode ?? meta?.code;
+  return code === "40001" || code === "40P01" || cause?.kind === "TransactionWriteConflict";
+}
+
+/** A unique-constraint violation whose constraint or target names `needle`. */
+export function isUniqueViolation(error: unknown, needle: string): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const meta = error.meta as DriverMeta | undefined;
+  const cause = meta?.driverAdapterError?.cause;
+  const unique = error.code === "P2002" || cause?.originalCode === "23505" || cause?.kind === "UniqueConstraintViolation";
+  if (!unique) return false;
+  const haystack = JSON.stringify(meta ?? {}) + error.message;
+  return haystack.includes(needle);
+}
+
+/**
+ * Two retries of the SAME request racing each other both miss the existing
+ * document and one loses the unique index on its idempotency key. Running
+ * the flow once more turns that loser into the idempotent replay (A09).
+ */
+export async function withUniqueRetry<T>(fn: () => Promise<T>, needle: string): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (isUniqueViolation(error, needle)) return fn();
+    throw error;
+  }
 }
 
 /**

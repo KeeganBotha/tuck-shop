@@ -104,3 +104,16 @@ export async function sumAllCustomerLines(
   }
   return [...byCustomer.entries()].map(([customerAccountId, sums]) => ({ customerAccountId, ...sums }));
 }
+
+/**
+ * Write a new row version for the customer without changing it. Under
+ * Serializable isolation a concurrent transaction waiting on `lockCustomer`
+ * then fails with a serialization error instead of continuing on a stale
+ * snapshot of the journal, and `withSerializableTx` retries it fresh. Called
+ * by every flow that posts to the customer's subledger (A11).
+ */
+export async function touchCustomer(tx: Tx, customerAccountId: string): Promise<void> {
+  await clientOf(tx).$executeRaw`
+    UPDATE "customer_account" SET "creditLimitCents" = "creditLimitCents" WHERE "id" = ${customerAccountId}
+  `;
+}

@@ -156,6 +156,13 @@ export async function postEntry(tx: Tx, input: PostEntryInput): Promise<PostedEn
   });
 }
 
+/** The entry a document posted earlier, for idempotent replays of that document. */
+export async function findPostedEntry(tx: Tx, idempotencyKey: string): Promise<PostedEntry> {
+  const entry = await findEntryByKey(tx, idempotencyKey);
+  if (!entry) throw new Error(`journal entry ${idempotencyKey} is missing`);
+  return entry;
+}
+
 export type ReverseEntryInput = {
   entryId: string;
   actorId: string;
