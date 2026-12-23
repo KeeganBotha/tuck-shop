@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: tuckshop_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The integration tests run against the service database (financial
+      # invariants need real Postgres — SPEC build plan). The build never
+      # connects: migrations for production are applied by Vercel's build.
+      DATABASE_URL: postgres://ci:ci@localhost:5432/tuckshop_test
+      TEST_DATABASE_URL: postgres://ci:ci@localhost:5432/tuckshop_test
+      BETTER_AUTH_SECRET: ci-only-secret-value-32-characters-min
+      BETTER_AUTH_URL: http://localhost:3000
+      GOOGLE_CLIENT_ID: ci
+      GOOGLE_CLIENT_SECRET: ci
+      OWNER_EMAIL: owner@example.com
+      APP_TIMEZONE: Africa/Johannesburg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run check
+      - run: npm test
+      - run: npx next build

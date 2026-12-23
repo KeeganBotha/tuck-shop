@@ -1,0 +1,12 @@
+# Local test database (SPEC dependencies: tooling file, not a dependency).
+# Optional — any Postgres 17 reachable via TEST_DATABASE_URL works, including
+# a locally installed server. CI uses a GitHub Actions service instead.
+services:
+  test-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tuckshop
+      POSTGRES_PASSWORD: tuckshop
+      POSTGRES_DB: tuckshop_test
+    ports:
+      - "5433:5432"
