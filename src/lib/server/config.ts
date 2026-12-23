@@ -5,7 +5,7 @@ import { z } from "zod";
 // Validated once at startup — a missing or malformed variable fails fast here
 // (the deployment guard: a bad env fails the BUILD, not runtime).
 // DIRECT_DATABASE_URL is consumed only by prisma.config.ts (migrations) and
-// TEST_DATABASE_URL only by vitest.config.ts — neither is read at runtime.
+// TEST_DATABASE_URL only by vitest.config.mts — neither is read at runtime.
 
 // The runtime is the authority on zone names. (Intl.supportedValuesOf omits
 // "UTC" and the Etc/* aliases, so it can't be used as the allowlist.)

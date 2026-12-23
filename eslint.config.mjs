@@ -20,7 +20,7 @@ const eslintConfig = defineConfig([
   ]),
 
   // ——— Boundary rules (PATTERNS.md §1, §6). Root-level tooling files
-  // (next.config.ts, prisma.config.ts, vitest.config.ts, playwright.config.ts)
+  // (next.config.ts, prisma.config.ts, vitest.config.mts, playwright.config.ts)
   // are outside src/ and thus exempt (SPEC version facts). ———
 
   // process.env is readable ONLY in src/lib/server/config.ts.
@@ -41,8 +41,8 @@ const eslintConfig = defineConfig([
   },
 
   // The Prisma client and the db handle are importable ONLY from providers
-  // (`_data/*.provider.ts`), db.ts itself, and auth.ts (Better Auth's adapter
-  // needs the handle). Everything above a provider never sees ORM calls.
+  // (`_data/*.provider.ts`), db.ts itself, tx.ts (the transaction helper) and
+  // auth.ts (Better Auth's adapter needs the handle). Everything above a provider never sees ORM calls.
   // Exception E4 (SPEC, 2026-12-14): test files may import providers and db
   // for setup/assertions — the override below is scoped to those globs only.
   {
@@ -51,6 +51,8 @@ const eslintConfig = defineConfig([
       "src/**/_data/*.provider.ts",
       "src/lib/server/db.ts",
       "src/lib/server/auth.ts",
+      // tx.ts owns $transaction and the P2034 check (SPEC transactions).
+      "src/lib/server/tx.ts",
       "src/**/*.test.ts",
     ],
     rules: {

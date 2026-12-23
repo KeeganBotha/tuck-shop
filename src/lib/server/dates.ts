@@ -1,16 +1,14 @@
 import "server-only";
 import { format } from "date-fns";
 import { config } from "./config";
+import { todayInTimeZone, type IsoDate } from "@/lib/shared/dates";
 
-/** A calendar day as "YYYY-MM-DD". The only shape a date takes above the provider (SPEC rule 9). */
-export type IsoDate = string;
-
-const appTzFormatter = new Intl.DateTimeFormat("en-CA", {
-  timeZone: config.APP_TIMEZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
+export {
+  fromIsoDate,
+  monthBoundsOf,
+  toIsoDate,
+  type IsoDate,
+} from "@/lib/shared/dates";
 
 /**
  * Today's calendar day in APP_TIMEZONE (SPEC rule 9). Never use `new Date()`
@@ -18,20 +16,7 @@ const appTzFormatter = new Intl.DateTimeFormat("en-CA", {
  * already be tomorrow. Every effective date defaults to this.
  */
 export function todayInAppTz(now: Date = new Date()): IsoDate {
-  const parts = appTzFormatter.formatToParts(now);
-  const get = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
-}
-
-/** Provider-side codec: a `@db.Date` column comes back as UTC midnight. */
-export function toIsoDate(date: Date): IsoDate {
-  return date.toISOString().slice(0, 10);
-}
-
-/** Provider-side codec: an IsoDate becomes the UTC-midnight Date Prisma stores. */
-export function fromIsoDate(iso: IsoDate): Date {
-  return new Date(`${iso}T00:00:00.000Z`);
+  return todayInTimeZone(config.APP_TIMEZONE, now);
 }
 
 /**

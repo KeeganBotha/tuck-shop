@@ -1,6 +1,9 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  // Explicit .ts import extensions let Node 24 run prisma/seed.mts natively
+  // (no tsx); tsconfig has allowImportingTsExtensions for the same reason.
+  importFileExtension = "ts"
 }
 
 datasource db {
@@ -10,7 +13,7 @@ datasource db {
 // ——— Better Auth models (shape required by better-auth's prisma adapter) ———
 // Generated shape as in Journal (Better Auth 1.7.x). `role` is the one
 // addition: a Better Auth additionalField (input: false, default CUSTOMER) —
-// SPEC "Entities & schema". The app's own models arrive in phase 1.
+// SPEC "Entities & schema".
 
 enum Role {
   ADMIN
@@ -79,4 +82,460 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+// ——— App models (SPEC-tuckshop.md "Entities & schema") ———
+// Money is Int cents everywhere. No onDelete: Cascade on any financial, stock
+// or customer table — deletes are Restrict. Calendar dates are @db.Date,
+// instants are UTC DateTime. Integrity that Prisma cannot express (balanced
+// entries, immutability, control-account rules, closed periods, non-negative
+// stock, positive money) lives as raw SQL in the migration (Exception E3).
+// Relations beyond the spec's are additive foreign keys (all Restrict) so no
+// row can reference a product, sale, line or entry that does not exist.
+
+enum AccountType {
+  ASSET
+  CONTRA_ASSET
+  LIABILITY
+  EQUITY
+  CONTRA_EQUITY
+  REVENUE
+  CONTRA_REVENUE
+  EXPENSE
+}
+
+enum Side {
+  DEBIT
+  CREDIT
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSED
+}
+
+enum CustomerStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum PaymentMethod {
+  CASH
+  EFT
+  ZAPPER
+}
+
+enum PaymentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum FundsSource {
+  CASH_BOX
+  BANK
+  ZAPPER_CLEARING
+  PAYABLE
+  OWNER_PERSONAL
+}
+
+enum SaleChannel {
+  SELF_SERVICE
+  ADMIN
+}
+
+enum StockMoveType {
+  OPENING
+  RECEIPT
+  SALE
+  RETURN
+  LOSS
+  OWNER_WITHDRAWAL
+  COUNT_SURPLUS
+  COUNT_SHORTAGE
+}
+
+enum RequestStatus {
+  OPEN
+  RESOLVED
+  DECLINED
+}
+
+model LedgerAccount {
+  id         String        @id @default(uuid())
+  code       Int           @unique // stable forever; see Chart of accounts
+  name       String
+  type       AccountType
+  normalSide Side
+  isControl  Boolean       @default(false) // 1100, 2100, 1200: only subledger/stock events may post
+  active     Boolean       @default(true) // inactive still reportable
+  lines      JournalLine[]
+
+  @@map("ledger_account")
+}
+
+model Period {
+  id        String         @id @default(uuid())
+  startDate DateTime       @unique @db.Date // calendar months
+  endDate   DateTime       @db.Date
+  status    PeriodStatus   @default(OPEN)
+  closedAt  DateTime?
+  closedBy  String?
+  entries   JournalEntry[]
+
+  @@map("period")
+}
+
+model JournalEntry {
+  id              String           @id @default(uuid())
+  sequence        Int              @unique @default(autoincrement())
+  eventType       String // SALE, PAYMENT_VERIFIED, STOCK_RECEIPT, RETURN, REVERSAL, OPENING, ... (closed list in code)
+  sourceType      String
+  sourceId        String
+  idempotencyKey  String           @unique
+  effectiveDate   DateTime         @db.Date
+  postedAt        DateTime         @default(now())
+  actorId         String
+  description     String
+  reason          String? // required for reversals/manual adjustments (enforced in service)
+  reversalOfId    String?          @unique // one full reversal max
+  reversalOf      JournalEntry?    @relation("Reversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy      JournalEntry?    @relation("Reversal")
+  periodId        String
+  period          Period           @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  lines           JournalLine[]
+  reconciliations Reconciliation[]
+  openingBalance  OpeningBalance?
+
+  @@unique([sourceType, sourceId, eventType])
+  @@index([effectiveDate])
+  @@map("journal_entry")
+}
+
+model JournalLine {
+  id                String           @id @default(uuid())
+  entryId           String
+  entry             JournalEntry     @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  accountId         String
+  account           LedgerAccount    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  customerAccountId String? // REQUIRED on 1100/2100 lines (DB trigger)
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+  debitCents        Int              @default(0)
+  creditCents       Int              @default(0) // CHECK: exactly one side > 0, other = 0 (raw SQL)
+  memo              String?
+
+  @@index([accountId, entryId])
+  @@index([customerAccountId])
+  @@map("journal_line")
+}
+
+model CustomerAccount {
+  id                 String              @id @default(uuid())
+  email              String              @unique // lowercased + trimmed; the invite itself
+  displayName        String
+  userId             String?             @unique // linked on first sign-in
+  creditLimitCents   Int                 @default(0)
+  status             CustomerStatus      @default(ACTIVE)
+  createdAt          DateTime            @default(now())
+  lines              JournalLine[]
+  sales              Sale[]
+  payments           Payment[]
+  refunds            CustomerRefund[]
+  correctionRequests CorrectionRequest[]
+
+  @@map("customer_account")
+}
+
+model Product {
+  id                String             @id @default(uuid())
+  sku               String             @unique
+  name              String
+  size              String // "340ml", "2L", "20g", "4-piece"
+  category          String // DRINKS | SNACKS (closed list in code)
+  priceCents        Int? // null = not sellable; can't be active without a price
+  lowStockThreshold Int                @default(0)
+  active            Boolean            @default(false)
+  archivedAt        DateTime? // never hard-deleted
+  position          StockPosition?
+  movements         StockMovement[]
+  saleLines         SaleLine[]
+  receiptLines      StockReceiptLine[]
+
+  @@map("product")
+}
+
+model StockPosition {
+  // projection; must reconcile to sum(StockMovement)
+  productId  String  @id
+  product    Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity   Int     @default(0) // CHECK >= 0
+  valueCents Int     @default(0) // CHECK >= 0; quantity 0 => value 0
+  version    Int     @default(0)
+
+  @@map("stock_position")
+}
+
+model StockMovement {
+  id              String        @id @default(uuid())
+  productId       String
+  product         Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  type            StockMoveType
+  quantityDelta   Int
+  valueDeltaCents Int
+  sourceType      String
+  sourceId        String
+  actorId         String
+  reason          String? // required for LOSS / OWNER_WITHDRAWAL / COUNT_*
+  effectiveDate   DateTime      @db.Date
+  createdAt       DateTime      @default(now())
+
+  @@index([productId, createdAt])
+  @@map("stock_movement")
+}
+
+model Supplier {
+  id         String         @id @default(uuid())
+  name       String         @unique
+  contact    String?
+  receipts   StockReceipt[]
+  cashEvents CashEvent[]
+
+  @@map("supplier")
+}
+
+model StockReceipt {
+  id              String             @id @default(uuid())
+  supplierId      String
+  supplier        Supplier           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  invoiceRef      String
+  receivedOn      DateTime           @db.Date
+  fundsSource     FundsSource
+  directCostCents Int                @default(0) // transport etc. allocated into landed cost
+  totalCents      Int // sum(lineCost) + directCost
+  actorId         String
+  idempotencyKey  String             @unique
+  lines           StockReceiptLine[]
+
+  @@unique([supplierId, invoiceRef])
+  @@map("stock_receipt")
+}
+
+model StockReceiptLine {
+  id                 String       @id @default(uuid())
+  receiptId          String
+  receipt            StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  productId          String
+  product            Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  packs              Int
+  unitsPerPack       Int
+  quantity           Int // packs * unitsPerPack
+  lineCostCents      Int // invoice cost (non-landed)
+  allocatedCostCents Int // share of directCost; sums exactly to receipt.directCostCents
+
+  @@map("stock_receipt_line")
+}
+
+model Sale {
+  id                  String              @id @default(uuid())
+  customerAccountId   String? // null only for admin walk-up direct paid sale
+  customerAccount     CustomerAccount?    @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+  channel             SaleChannel
+  actorId             String
+  totalCents          Int
+  costCents           Int
+  prepaidAppliedCents Int                 @default(0)
+  receivableCents     Int                 @default(0)
+  paidDirectCents     Int                 @default(0)
+  paidDirectMethod    PaymentMethod?
+  idempotencyKey      String              @unique
+  requestHash         String // retry with same key + different payload => reject
+  effectiveDate       DateTime            @db.Date
+  postedAt            DateTime            @default(now())
+  lines               SaleLine[]
+  returns             SaleReturn[]
+  correctionRequests  CorrectionRequest[]
+
+  @@index([customerAccountId, postedAt])
+  @@map("sale")
+}
+
+model SaleLine {
+  id             String           @id @default(uuid())
+  saleId         String
+  sale           Sale             @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  productId      String
+  product        Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
+  nameSnapshot   String
+  quantity       Int
+  unitPriceCents Int
+  lineTotalCents Int
+  costCents      Int // cost snapshot at sale; never recosted
+  returnLines    SaleReturnLine[]
+
+  @@map("sale_line")
+}
+
+model SaleReturn {
+  // credit document for full/partial returns
+  id             String           @id @default(uuid())
+  saleId         String
+  sale           Sale             @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  reason         String
+  refundTo       String // ACCOUNT | CASH_BOX | BANK
+  actorId        String
+  idempotencyKey String           @unique
+  createdAt      DateTime         @default(now())
+  lines          SaleReturnLine[]
+
+  @@map("sale_return")
+}
+
+model SaleReturnLine {
+  id          String     @id @default(uuid())
+  returnId    String
+  ret         SaleReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  saleLineId  String
+  saleLine    SaleLine   @relation(fields: [saleLineId], references: [id], onDelete: Restrict)
+  quantity    Int // cumulative across returns <= original quantity (service + locked check)
+  amountCents Int
+  costCents   Int // original issue cost, pro rata
+  restocked   Boolean // false => explicit loss posting
+
+  @@map("sale_return_line")
+}
+
+model CustomerRefund {
+  // paying out unused prepaid credit
+  id                String          @id @default(uuid())
+  customerAccountId String
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+  amountCents       Int
+  paidFrom          FundsSource // CASH_BOX | BANK only
+  reason            String
+  actorId           String
+  idempotencyKey    String          @unique
+  createdAt         DateTime        @default(now())
+
+  @@map("customer_refund")
+}
+
+model CorrectionRequest {
+  id                String          @id @default(uuid())
+  customerAccountId String
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+  saleId            String?
+  sale              Sale?           @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  paymentId         String?
+  payment           Payment?        @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  message           String
+  status            RequestStatus   @default(OPEN)
+  resolution        String?
+  resolvedById      String?
+  createdAt         DateTime        @default(now())
+
+  @@map("correction_request")
+}
+
+model Payment {
+  id                 String              @id @default(uuid())
+  customerAccountId  String
+  customerAccount    CustomerAccount     @relation(fields: [customerAccountId], references: [id], onDelete: Restrict)
+  method             PaymentMethod
+  amountCents        Int
+  reference          String?
+  claimedOn          DateTime            @db.Date
+  note               String?
+  status             PaymentStatus       @default(PENDING)
+  submittedById      String
+  verifiedById       String?
+  decidedAt          DateTime?
+  decisionReason     String? // required on reject
+  externalRef        String? // Zapper/EFT ref as seen on statement
+  idempotencyKey     String              @unique
+  correctionRequests CorrectionRequest[]
+
+  @@unique([method, externalRef]) // NULLs distinct in Postgres
+  @@index([status, claimedOn])
+  @@map("payment")
+}
+
+model CashEvent {
+  // admin-entered non-sale money events
+  id             String       @id @default(uuid())
+  kind           String // OWNER_CONTRIBUTION | OWNER_DRAWING | EXPENSE | SUPPLIER_PAYMENT | ZAPPER_SETTLEMENT | TRANSFER
+  amountCents    Int
+  feeCents       Int          @default(0) // Zapper settlement fee
+  fromSource     FundsSource?
+  toSource       FundsSource?
+  expenseCode    Int? // 5200–5500 for EXPENSE
+  supplierId     String?
+  supplier       Supplier?    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  description    String
+  effectiveDate  DateTime     @db.Date
+  actorId        String
+  idempotencyKey String       @unique
+
+  @@map("cash_event")
+}
+
+model StockCount {
+  id           String   @id @default(uuid())
+  countedOn    DateTime @db.Date
+  actorId      String
+  approvedById String?
+  lines        Json // [{productId, expected, counted, reason}], validated by Zod
+  status       String // DRAFT | APPROVED
+
+  @@map("stock_count")
+}
+
+model Reconciliation {
+  id                String        @id @default(uuid())
+  accountCode       Int // 1000, 1010, 1020, 1100, 2100, 1200
+  statementDate     DateTime      @db.Date
+  observedCents     Int
+  bookCents         Int
+  status            String // MATCHED | DISCREPANCY | ADJUSTED
+  note              String?
+  adjustmentEntryId String?
+  adjustmentEntry   JournalEntry? @relation(fields: [adjustmentEntryId], references: [id], onDelete: Restrict)
+  actorId           String
+  createdAt         DateTime      @default(now())
+
+  @@map("reconciliation")
+}
+
+model OpeningBalance {
+  // singleton guard: at most one row ever (A18)
+  id           String       @id @default("opening")
+  asOfDate     DateTime     @db.Date
+  entryId      String       @unique
+  entry        JournalEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  approvedById String
+  createdAt    DateTime     @default(now())
+
+  @@map("opening_balance")
+}
+
+model ShopSettings {
+  // singleton; owner-configured, shown only to signed-in customers
+  id                 String @id @default("settings")
+  eftInstructions    String @default("")
+  cashInstructions   String @default("")
+  zapperInstructions String @default("") // QR image: owner drops file at public/zapper-qr.png; never generated
+
+  @@map("shop_settings")
+}
+
+model AuditEvent {
+  id        String   @id @default(uuid())
+  actorId   String
+  entity    String
+  entityId  String
+  action    String
+  metadata  Json // sanitized: no tokens, no secrets
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@map("audit_event")
 }

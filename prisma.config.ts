@@ -7,6 +7,8 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
+    // Node 24 runs TypeScript natively; --env-file-if-exists keeps CI (no .env) working.
+    seed: "node --env-file-if-exists=.env prisma/seed.mts",
   },
   datasource: {
     // Migrations need a direct (non-pooled) connection; the app itself

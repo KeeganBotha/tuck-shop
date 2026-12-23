@@ -25,10 +25,10 @@ process.env["DIRECT_DATABASE_URL"] = testDatabaseUrl;
 export default defineConfig({
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "src"),
+      "@": path.resolve(import.meta.dirname, "src"),
       // `server-only` throws when imported outside a React Server Component
       // graph; under vitest the whole server layer is the thing under test.
-      "server-only": path.resolve(__dirname, "tests/stubs/server-only.ts"),
+      "server-only": path.resolve(import.meta.dirname, "tests/stubs/server-only.ts"),
     },
   },
   test: {
